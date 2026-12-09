@@ -29,11 +29,27 @@ class StreamItem {
     this.duration,
   });
 
-  factory StreamItem.fromJson(Map<String, dynamic> json, String type) {
-    final id = (json['stream_id'] ?? json['series_id'] ?? json['id'] ?? '').toString();
+  factory StreamItem.fromJson(Map<String, dynamic> json, String type, {String? host}) {
+    final id = (json['stream_id'] ?? json['vod_id'] ?? json['series_id'] ?? json['id'] ?? '').toString();
     final title = (json['name'] ?? json['title'] ?? 'Unknown').toString();
-    final icon = (json['stream_icon'] ?? json['cover'])?.toString();
-    final catId = (json['category_id'] ?? '').toString();
+    var icon = (json['stream_icon'] ?? json['cover'] ?? json['logo'] ?? json['movie_image'])?.toString();
+    
+    if (icon != null && icon.isNotEmpty) {
+      icon = icon.trim();
+      if (icon.startsWith('//')) {
+        icon = 'http:$icon';
+      } else if (icon.startsWith('/')) {
+        if (host != null && host.isNotEmpty) {
+          String base = host;
+          if (base.endsWith('/')) base = base.substring(0, base.length - 1);
+          icon = '$base$icon';
+        } else {
+          icon = null;
+        }
+      }
+    }
+
+    final catId = (json['category_id'] ?? '').toString().trim();
     final extension = json['container_extension']?.toString();
     final plot = (json['plot'] ?? json['description'] ?? json['overview'] ?? json['summary'])?.toString();
     final genre = (json['genre'] ?? json['category_name'])?.toString();
@@ -45,7 +61,7 @@ class StreamItem {
     return StreamItem(
       streamId: id,
       name: title,
-      streamIcon: (icon != null && icon.isNotEmpty) ? icon : null,
+      streamIcon: (icon != null && icon.isNotEmpty && !icon.startsWith('/')) ? icon : null,
       streamType: type,
       categoryId: catId,
       rating: json['rating']?.toString(),
@@ -68,6 +84,12 @@ class StreamItem {
       'category_id': categoryId,
       'rating': rating,
       'container_extension': containerExtension,
+      'plot': plot,
+      'genre': genre,
+      'cast': cast,
+      'releasedate': releaseDate,
+      'director': director,
+      'duration': duration,
     };
   }
 }
@@ -75,20 +97,24 @@ class StreamItem {
 class CategoryItem {
   final String categoryId;
   final String categoryName;
-  final String? parentId;
 
   CategoryItem({
     required this.categoryId,
     required this.categoryName,
-    this.parentId,
   });
 
   factory CategoryItem.fromJson(Map<String, dynamic> json) {
     return CategoryItem(
-      categoryId: (json['category_id'] ?? '').toString(),
-      categoryName: (json['category_name'] ?? json['name'] ?? 'Uncategorized').toString(),
-      parentId: json['parent_id']?.toString(),
+      categoryId: (json['category_id'] ?? json['id'] ?? '').toString().trim(),
+      categoryName: (json['category_name'] ?? json['name'] ?? 'General').toString().trim(),
     );
+  }
+
+  Map<String, dynamic> toJson() {
+    return {
+      'category_id': categoryId,
+      'category_name': categoryName,
+    };
   }
 }
 
@@ -104,178 +130,182 @@ class DashboardCategory {
   });
 }
 
-class SeriesDetails {
-  final String cover;
-  final String plot;
-  final Map<String, List<EpisodeItem>> seasonsMap;
-  final List<String> seasonList;
-  final String? genre;
-  final String? releaseDate;
-  final String? rating;
-  final String? director;
-  final String? actors;
-
-  SeriesDetails({
-    required this.cover,
-    required this.plot,
-    required this.seasonsMap,
-    required this.seasonList,
-    this.genre,
-    this.releaseDate,
-    this.rating,
-    this.director,
-    this.actors,
-  });
-
-  factory SeriesDetails.fromJson(Map<String, dynamic> json) {
-    final info = (json['info'] is Map<String, dynamic>) ? json['info'] as Map<String, dynamic> : <String, dynamic>{};
-    final episodesObj = json['episodes'];
-
-    final coverImg = (info['cover'] ?? info['poster'] ?? '').toString();
-    final rawPlot = (info['plot'] ?? info['description'] ?? info['overview'] ?? info['summary'] ?? '').toString();
-    final plotText = rawPlot.isNotEmpty
-        ? rawPlot
-        : 'قصة المسلسل: استمتع بمشاهدة أحدث المسلسلات والحلقات الحصرية بجودة عالية وبدون تقطيع عبر منصة Jokar TV.';
-
-    final seasonsMap = <String, List<EpisodeItem>>{};
-    final seasonList = <String>[];
-
-    if (episodesObj is Map<String, dynamic>) {
-      episodesObj.forEach((seasonNum, epList) {
-        seasonList.add(seasonNum);
-        final episodes = <EpisodeItem>[];
-        if (epList is List) {
-          for (var item in epList) {
-            if (item is Map<String, dynamic>) {
-              episodes.add(EpisodeItem.fromJson(item, seasonNum));
-            }
-          }
-        }
-        seasonsMap[seasonNum] = episodes;
-      });
-    }
-
-    return SeriesDetails(
-      cover: coverImg,
-      plot: plotText,
-      seasonsMap: seasonsMap,
-      seasonList: seasonList,
-      genre: (info['genre'] ?? info['category_name'])?.toString(),
-      releaseDate: (info['releaseDate'] ?? info['releasedate'] ?? info['release_date'])?.toString(),
-      rating: info['rating']?.toString(),
-      director: (info['director'] ?? info['directors'])?.toString(),
-      actors: (info['actors'] ?? info['cast'])?.toString(),
-    );
-  }
-}
-
 class EpisodeItem {
   final String id;
   final String episodeNum;
   final String title;
   final String containerExtension;
-  final String cover;
-  final String season;
+  final String? info;
 
   EpisodeItem({
     required this.id,
     required this.episodeNum,
     required this.title,
     required this.containerExtension,
-    required this.cover,
-    required this.season,
+    this.info,
   });
 
-  factory EpisodeItem.fromJson(Map<String, dynamic> json, String season) {
-    final info = (json['info'] is Map<String, dynamic>) ? json['info'] as Map<String, dynamic> : <String, dynamic>{};
+  factory EpisodeItem.fromJson(Map<String, dynamic> json) {
     return EpisodeItem(
-      id: (json['id'] ?? json['stream_id'] ?? '').toString(),
-      episodeNum: (json['episode_num'] ?? '').toString(),
-      title: (json['title'] ?? json['name'] ?? 'Episode').toString(),
+      id: (json['id'] ?? json['episode_id'] ?? '').toString(),
+      episodeNum: (json['episode_num'] ?? '1').toString(),
+      title: (json['title'] ?? 'Episode').toString(),
       containerExtension: (json['container_extension'] ?? 'mp4').toString(),
-      cover: (info['movie_image'] ?? json['cover'] ?? '').toString(),
-      season: season,
+      info: json['info']?['plot']?.toString(),
+    );
+  }
+}
+
+class SeriesSeason {
+  final String seasonNumber;
+  final String name;
+  final List<EpisodeItem> episodes;
+
+  SeriesSeason({
+    required this.seasonNumber,
+    required this.name,
+    required this.episodes,
+  });
+}
+
+class SeriesDetails {
+  final String name;
+  final String cover;
+  final String plot;
+  final String genre;
+  final String cast;
+  final String releaseDate;
+  final String rating;
+  final List<String> seasonList;
+  final Map<String, List<EpisodeItem>> episodesMap;
+  Map<String, List<EpisodeItem>> get seasonsMap => episodesMap;
+
+  SeriesDetails({
+    required this.name,
+    required this.cover,
+    required this.plot,
+    required this.genre,
+    required this.cast,
+    required this.releaseDate,
+    required this.rating,
+    required this.seasonList,
+    required this.episodesMap,
+  });
+
+  factory SeriesDetails.fromJson(Map<String, dynamic> json) {
+    final info = json['info'] as Map<String, dynamic>? ?? {};
+    final episodesData = json['episodes'] as Map<String, dynamic>? ?? {};
+
+    var cover = (info['cover'] ?? info['movie_image'] ?? '').toString();
+    if (cover.startsWith('//')) cover = 'http:$cover';
+
+    List<String> seasons = [];
+    Map<String, List<EpisodeItem>> epsMap = {};
+
+    episodesData.forEach((seasonNum, epsList) {
+      seasons.add(seasonNum);
+      if (epsList is List) {
+        epsMap[seasonNum] = epsList
+            .whereType<Map<String, dynamic>>()
+            .map((e) => EpisodeItem.fromJson(e))
+            .toList();
+      } else {
+        epsMap[seasonNum] = [];
+      }
+    });
+
+    return SeriesDetails(
+      name: (info['name'] ?? '').toString(),
+      cover: cover,
+      plot: (info['plot'] ?? '').toString(),
+      genre: (info['genre'] ?? '').toString(),
+      cast: (info['cast'] ?? '').toString(),
+      releaseDate: (info['releaseDate'] ?? '').toString(),
+      rating: (info['rating'] ?? '').toString(),
+      seasonList: seasons,
+      episodesMap: epsMap,
     );
   }
 }
 
 class VodDetails {
   final String name;
-  final String description;
-  final String duration;
-  final String rating;
+  final String cover;
+  final String plot;
+  final String cast;
   final String director;
-  final String actors;
   final String genre;
   final String releaseDate;
-  final String cover;
+  final String rating;
   final String containerExtension;
 
   VodDetails({
     required this.name,
-    required this.description,
-    required this.duration,
-    required this.rating,
+    required this.cover,
+    required this.plot,
+    required this.cast,
     required this.director,
-    required this.actors,
     required this.genre,
     required this.releaseDate,
-    required this.cover,
+    required this.rating,
     required this.containerExtension,
   });
 
   factory VodDetails.fromJson(Map<String, dynamic> json) {
-    final info = (json['info'] is Map<String, dynamic>) ? json['info'] as Map<String, dynamic> : <String, dynamic>{};
-    final movieData = (json['movie_data'] is Map<String, dynamic>) ? json['movie_data'] as Map<String, dynamic> : <String, dynamic>{};
-
-    final rawDesc = (info['description'] ?? info['plot'] ?? info['overview'] ?? info['summary'] ?? json['plot'] ?? json['description'] ?? movieData['plot'] ?? movieData['description'] ?? '').toString();
-    final desc = rawDesc.isNotEmpty
-        ? rawDesc
-        : 'قصة الفيلم: استمتع بمشاهدة أحدث الأفلام والمسلسلات بجودة عالية ومتعة لا تنتهي عبر منصة Jokar TV. تابع تفاصيل الأحداث والتشويق.';
+    final info = json['info'] as Map<String, dynamic>? ?? {};
+    var cover = (info['movie_image'] ?? info['cover'] ?? '').toString();
+    if (cover.startsWith('//')) cover = 'http:$cover';
 
     return VodDetails(
-      name: (movieData['name'] ?? info['name'] ?? json['name'] ?? '').toString(),
-      description: desc,
-      duration: (info['duration'] ?? movieData['duration'] ?? '').toString(),
-      rating: (info['rating'] ?? movieData['rating'] ?? '').toString(),
-      director: (info['director'] ?? movieData['director'] ?? '').toString(),
-      actors: (info['actors'] ?? info['cast'] ?? info['director'] ?? movieData['actors'] ?? '').toString(),
-      genre: (info['genre'] ?? movieData['genre'] ?? '').toString(),
-      releaseDate: (info['releasedate'] ?? info['release_date'] ?? movieData['releasedate'] ?? '').toString(),
-      cover: (info['movie_image'] ?? info['cover'] ?? movieData['cover'] ?? '').toString(),
-      containerExtension: (movieData['container_extension'] ?? json['container_extension'] ?? 'mp4').toString(),
+      name: (info['name'] ?? '').toString(),
+      cover: cover,
+      plot: (info['plot'] ?? '').toString(),
+      cast: (info['cast'] ?? '').toString(),
+      director: (info['director'] ?? '').toString(),
+      genre: (info['genre'] ?? '').toString(),
+      releaseDate: (info['releasedate'] ?? '').toString(),
+      rating: (info['rating'] ?? '').toString(),
+      containerExtension: (json['movie_data']?['container_extension'] ?? 'mp4').toString(),
     );
   }
 }
 
 class UserAccount {
+  final String id;
   final String name;
   final String url;
   final String username;
   final String password;
+  final String sourceType; // 'xtream', 'm3u'
 
   UserAccount({
+    String? id,
     required this.name,
     required this.url,
     required this.username,
     required this.password,
-  });
+    this.sourceType = 'xtream',
+  }) : id = id ?? DateTime.now().millisecondsSinceEpoch.toString();
 
   factory UserAccount.fromJson(Map<String, dynamic> json) {
     return UserAccount(
-      name: (json['name'] ?? '').toString(),
+      id: (json['id'] ?? DateTime.now().millisecondsSinceEpoch.toString()).toString(),
+      name: (json['name'] ?? json['username'] ?? '').toString(),
       url: (json['url'] ?? '').toString(),
       username: (json['username'] ?? '').toString(),
       password: (json['password'] ?? '').toString(),
+      sourceType: (json['sourceType'] ?? (json['isM3u'] == true ? 'm3u' : 'xtream')).toString(),
     );
   }
 
   Map<String, dynamic> toJson() {
     return {
+      'id': id,
       'name': name,
       'url': url,
       'username': username,
       'password': password,
+      'sourceType': sourceType,
     };
   }
 }

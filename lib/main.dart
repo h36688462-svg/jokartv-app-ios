@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
-import 'dart:io' show Platform;
 import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
 import 'package:media_kit/media_kit.dart';
@@ -11,7 +10,6 @@ import 'providers/iptv_provider.dart';
 import 'providers/parental_control_provider.dart';
 import 'screens/dashboard_screen.dart';
 import 'screens/login_screen.dart';
-import 'screens/welcome_screen.dart';
 import 'widgets/tv_global_focus_root.dart';
 import 'widgets/tv_key_handler.dart';
 
@@ -110,10 +108,8 @@ class AuthGate extends StatelessWidget {
 
     if (auth.isLoggedIn) {
       return const DashboardScreen();
-    } else if (auth.showLogin) {
-      return const LoginScreen();
     } else {
-      return const WelcomeScreen();
+      return const LoginScreen();
     }
   }
 }

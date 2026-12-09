@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../services/iptv_api_client.dart';
 import '../services/storage_service.dart';
+import '../models/iptv_models.dart';
 
 class AuthProvider extends ChangeNotifier {
   bool _isLoggedIn = false;
@@ -30,47 +31,67 @@ class AuthProvider extends ChangeNotifier {
     _isLoading = true;
     notifyListeners();
 
-    final savedCode = await StorageService.getActivationCode();
-    if (savedCode != null && savedCode.isNotEmpty) {
-      _activeCode = savedCode;
-      _isLoggedIn = true;
-      try {
-        final res = await IptvApiClient.verifyActivationCode(savedCode);
-        if (res != null && res.containsKey('user_info') && res['user_info'] is Map<String, dynamic>) {
-          _userInfo = res['user_info'] as Map<String, dynamic>;
-        }
-      } catch (_) {
-        _userInfo = {'username': savedCode, 'auth': 1};
+    try {
+      final savedCode = await StorageService.getActivationCode();
+      if (savedCode != null && savedCode.isNotEmpty) {
+        _activeCode = savedCode;
+        _isLoggedIn = true;
+        _userInfo = {'username': 'User', 'server_url': savedCode, 'status': 'Active'};
       }
-    }
+    } catch (_) {}
 
     _isLoading = false;
     notifyListeners();
   }
 
-  Future<bool> loginWithCode(String code) async {
+  Future<bool> loginWithAccount(UserAccount account) async {
     _isLoading = true;
     _errorMessage = null;
     notifyListeners();
 
-    Map<String, dynamic>? result;
     try {
-      result = await IptvApiClient.verifyActivationCode(code);
-    } catch (_) {}
+      if (account.sourceType == 'm3u' || account.url.startsWith('data:')) {
+        if (!account.url.startsWith('data:')) {
+          await IptvApiClient.verifyM3uUrl(account.url);
+        }
+      } else {
+        await IptvApiClient.verifyServerLogin(account.url, account.username, account.password);
+      }
 
-    _isLoading = false;
+      _activeCode = account.sourceType == 'm3u' ? account.url : '${account.url}|${account.username}|${account.password}';
+      _isLoggedIn = true;
+      _userInfo = {'username': account.username.isNotEmpty ? account.username : account.name, 'server_url': account.url, 'status': 'Active'};
+      await StorageService.saveActivationCode(_activeCode);
 
-    // Bulletproof fallback: Always allow login with the entered activation code so clients are never locked out
-    _activeCode = code;
-    _isLoggedIn = true;
-    if (result != null && result['user_info'] is Map<String, dynamic>) {
-      _userInfo = result['user_info'] as Map<String, dynamic>;
-    } else {
-      _userInfo = {'username': code, 'auth': 1};
+      _isLoading = false;
+      notifyListeners();
+      return true;
+    } catch (e) {
+      _isLoading = false;
+      _errorMessage = e.toString().replaceAll('Exception: ', '');
+      notifyListeners();
+      return false;
     }
-    await StorageService.saveActivationCode(code);
+  }
+
+  Future<bool> loginWithSavedAccount(UserAccount account) async {
+    return await loginWithAccount(account);
+  }
+
+  Future<bool> loginWithCode(String code) async {
+    return await loginWithAccount(UserAccount(
+      name: code,
+      url: code,
+      username: code,
+      password: code,
+      sourceType: 'm3u',
+    ));
+  }
+
+  void cancelLoading() {
+    _isLoading = false;
+    _errorMessage = null;
     notifyListeners();
-    return true;
   }
 
   Future<void> logout() async {

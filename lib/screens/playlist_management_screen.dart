@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../services/storage_service.dart';
 
 class PlaylistManagementScreen extends StatefulWidget {
   const PlaylistManagementScreen({super.key});
@@ -8,9 +9,17 @@ class PlaylistManagementScreen extends StatefulWidget {
 }
 
 class _PlaylistManagementScreenState extends State<PlaylistManagementScreen> {
-  final TextEditingController _serverController = TextEditingController(text: 'http://169.58.114.30:8080');
-  final TextEditingController _portController = TextEditingController(text: '8080');
-  final TextEditingController _tokenController = TextEditingController(text: 'Xtreme_Access_Token_998877');
+  final TextEditingController _serverController = TextEditingController();
+  final TextEditingController _portController = TextEditingController();
+  final TextEditingController _tokenController = TextEditingController();
+
+  @override
+  void dispose() {
+    _serverController.dispose();
+    _portController.dispose();
+    _tokenController.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -94,10 +103,16 @@ class _PlaylistManagementScreenState extends State<PlaylistManagementScreen> {
                       backgroundColor: const Color(0xFFE50914),
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                     ),
-                    onPressed: () {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('Media Server configuration saved & synchronized!')),
-                      );
+                    onPressed: () async {
+                      final prefs = await StorageService.prefs;
+                      await prefs.setString('custom_server_url', _serverController.text.trim());
+                      await prefs.setString('custom_server_port', _portController.text.trim());
+                      await prefs.setString('custom_api_token', _tokenController.text.trim());
+                      if (mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: Text('Media Server configuration saved & synchronized!')),
+                        );
+                      }
                     },
                     child: const Text(
                       'SAVE & SYNCHRONIZE PLAYLIST',

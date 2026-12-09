@@ -17,7 +17,7 @@ class LiveTvScreen extends StatefulWidget {
 }
 
 class _LiveTvScreenState extends State<LiveTvScreen> {
-  String _selectedCategoryId = '';
+  String _selectedCategoryId = 'favorites'; // Default to favorites or first category
   String _searchQuery = '';
   final TextEditingController _searchController = TextEditingController();
   final FocusNode _searchFocusNode = FocusNode();
@@ -42,17 +42,37 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
   @override
   Widget build(BuildContext context) {
     final iptv = Provider.of<IptvProvider>(context);
+    final auth = Provider.of<AuthProvider>(context);
 
-    // Filter live streams based on selected category or search, excluding movies/vod/series
-    List<StreamItem> liveChannels = [];
+    // Gather all live channels across categories
+    List<StreamItem> allLiveChannels = [];
     for (var cat in iptv.dashboardCategories) {
-      if (_selectedCategoryId.isEmpty || _selectedCategoryId == 'all_live' || cat.categoryId == _selectedCategoryId) {
-        liveChannels.addAll(cat.items.where((item) => item.streamType != 'movies' && item.streamType != 'vod' && item.streamType != 'series'));
-      }
+      allLiveChannels.addAll(cat.items.where((item) => item.streamType != 'movies' && item.streamType != 'vod' && item.streamType != 'series'));
     }
-    if (liveChannels.isEmpty) {
-      for (var cat in iptv.dashboardCategories) {
-        liveChannels.addAll(cat.items.where((item) => item.streamType != 'movies' && item.streamType != 'vod' && item.streamType != 'series'));
+    // Remove duplicates by streamId
+    final uniqueChannels = <String, StreamItem>{};
+    for (var ch in allLiveChannels) {
+      uniqueChannels[ch.streamId] = ch;
+    }
+    final allLiveList = uniqueChannels.values.toList();
+
+    // Favorite live channels
+    final favoriteLiveChannels = allLiveList.where((ch) => iptv.favoriteIds.contains(ch.streamId)).toList();
+
+    // Select channels based on active category
+    List<StreamItem> liveChannels = [];
+    if (_selectedCategoryId == 'favorites') {
+      liveChannels = favoriteLiveChannels;
+    } else if (_selectedCategoryId.isEmpty || _selectedCategoryId == 'all_live') {
+      liveChannels = allLiveList;
+    } else {
+      final matchedCat = iptv.dashboardCategories.firstWhere(
+        (c) => c.categoryId == _selectedCategoryId,
+        orElse: () => DashboardCategory(categoryId: '', categoryName: '', items: []),
+      );
+      liveChannels = matchedCat.items.where((item) => item.streamType != 'movies' && item.streamType != 'vod' && item.streamType != 'series').toList();
+      if (liveChannels.isEmpty) {
+        liveChannels = allLiveList;
       }
     }
 
@@ -62,7 +82,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
     }).toList();
 
     return Scaffold(
-      backgroundColor: const Color(0xFF050B18),
+      backgroundColor: const Color(0xFF0B0B0B),
       body: Row(
         children: [
           // Left Sidebar: Server Categories & Groups with Channel Counts
@@ -70,7 +90,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
             policy: ReadingOrderTraversalPolicy(),
             child: Container(
               width: 260,
-              color: const Color(0xFF0F172A),
+              color: const Color(0xFF141414),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -78,15 +98,20 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
                     padding: EdgeInsets.all(16),
                     child: Text(
                       'CATEGORIES',
-                      style: TextStyle(color: Color(0xFF3B82F6), fontSize: 12, fontWeight: FontWeight.bold, letterSpacing: 1.2),
+                      style: TextStyle(color: Color(0xFFE50914), fontSize: 12, fontWeight: FontWeight.bold, letterSpacing: 1.2),
                     ),
                   ),
                   Expanded(
                     child: ListView.builder(
                       padding: const EdgeInsets.symmetric(horizontal: 8),
-                      itemCount: iptv.dashboardCategories.length,
+                      itemCount: iptv.dashboardCategories.length + 1, // +1 for Favorites pinned at top
                       itemBuilder: (context, index) {
-                        final cat = iptv.dashboardCategories[index];
+                        if (index == 0) {
+                          // Pinned Favorites Tile at the very top
+                          return _buildCategoryTile('favorites', 'Favorites', Icons.favorite, favoriteLiveChannels.length, autofocus: true, isFavTile: true);
+                        }
+
+                        final cat = iptv.dashboardCategories[index - 1];
                         final liveCount = cat.items.where((item) => item.streamType != 'movies' && item.streamType != 'vod' && item.streamType != 'series').length;
                         IconData icon = Icons.tv;
                         final nameLower = cat.categoryName.toLowerCase();
@@ -106,7 +131,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
                           icon = Icons.all_inclusive;
                         }
 
-                        return _buildCategoryTile(cat.categoryId, cat.categoryName, icon, liveCount, autofocus: index == 0);
+                        return _buildCategoryTile(cat.categoryId, cat.categoryName, icon, liveCount, autofocus: false);
                       },
                     ),
                   ),
@@ -157,7 +182,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
                           hintStyle: const TextStyle(color: Colors.grey),
                           prefixIcon: const Icon(Icons.search, color: Colors.grey),
                           filled: true,
-                          fillColor: const Color(0xFF1E293B),
+                          fillColor: const Color(0xFF1F1F1F),
                           border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none),
                         ),
                       ),
@@ -167,8 +192,11 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
                   // Channels Grid View
                   Expanded(
                     child: filteredChannels.isEmpty
-                        ? const Center(
-                            child: Text('No channels found in this category.', style: TextStyle(color: Colors.grey, fontSize: 16)),
+                        ? Center(
+                            child: Text(
+                              _selectedCategoryId == 'favorites' ? 'No favorite channels yet.' : 'No channels found in this category.',
+                              style: const TextStyle(color: Colors.grey, fontSize: 16),
+                            ),
                           )
                         : GridView.builder(
                             padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
@@ -181,6 +209,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
                             itemCount: filteredChannels.length,
                             itemBuilder: (context, index) {
                               final channel = filteredChannels[index];
+                              final isFav = iptv.favoriteIds.contains(channel.streamId);
                               final upperName = channel.name.toUpperCase();
                               String quality = 'LIVE';
                               Color badgeColor = const Color(0xFF475569);
@@ -217,11 +246,11 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
                                     final isFocused = Focus.of(context).hasFocus;
                                     return Container(
                                       decoration: BoxDecoration(
-                                        color: isFocused ? const Color(0xFF1E293B) : const Color(0xFF0F172A),
+                                        color: isFocused ? const Color(0xFF1F1F1F) : const Color(0xFF141414),
                                         borderRadius: BorderRadius.circular(10),
                                         border: Border.all(
-                                          color: isFocused ? const Color(0xFF3B82F6) : const Color(0xFF1E293B),
-                                          width: isFocused ? 3 : 1,
+                                          color: isFocused ? const Color(0xFFE50914) : Colors.white10,
+                                          width: isFocused ? 2 : 1,
                                         ),
                                       ),
                                       child: Stack(
@@ -287,6 +316,28 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
                                               ),
                                             ),
                                           ),
+                                          // Favorite Toggle Top-Left
+                                          Positioned(
+                                            top: 4,
+                                            left: 4,
+                                            child: GestureDetector(
+                                              onTap: () {
+                                                iptv.toggleFavorite(channel.streamId, auth.activeCode);
+                                              },
+                                              child: Container(
+                                                padding: const EdgeInsets.all(4),
+                                                decoration: const BoxDecoration(
+                                                  color: Colors.black54,
+                                                  shape: BoxShape.circle,
+                                                ),
+                                                child: Icon(
+                                                  isFav ? Icons.favorite : Icons.favorite_border,
+                                                  color: isFav ? const Color(0xFFE50914) : Colors.white70,
+                                                  size: 16,
+                                                ),
+                                              ),
+                                            ),
+                                          ),
                                         ],
                                       ),
                                     );
@@ -305,7 +356,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
     );
   }
 
-  Widget _buildCategoryTile(String id, String title, IconData icon, int count, {bool autofocus = false}) {
+  Widget _buildCategoryTile(String id, String title, IconData icon, int count, {bool autofocus = false, bool isFavTile = false}) {
     final isSelected = _selectedCategoryId == id;
     return TvFocusWrapper(
       autofocus: autofocus,
@@ -324,11 +375,11 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
           }
           return Container(
             decoration: BoxDecoration(
-              color: isSelected ? const Color(0xFF3B82F6) : Colors.transparent,
+              color: isSelected ? const Color(0xFFE50914) : Colors.transparent,
               borderRadius: BorderRadius.circular(8),
             ),
             child: ListTile(
-              leading: Icon(icon, color: isSelected || isFocused ? Colors.white : Colors.grey, size: 20),
+              leading: Icon(icon, color: isSelected || isFocused ? Colors.white : (isFavTile ? const Color(0xFFE50914) : Colors.grey), size: 20),
               title: Text(
                 title,
                 style: TextStyle(
@@ -340,7 +391,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
               trailing: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                 decoration: BoxDecoration(
-                  color: isSelected ? Colors.white24 : const Color(0xFF1E293B),
+                  color: isSelected ? Colors.white24 : const Color(0xFF1F1F1F),
                   borderRadius: BorderRadius.circular(10),
                 ),
                 child: Text(

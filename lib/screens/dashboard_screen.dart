@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 
@@ -7,6 +6,7 @@ import '../models/iptv_models.dart';
 import '../providers/auth_provider.dart';
 import '../providers/iptv_provider.dart';
 import '../providers/parental_control_provider.dart';
+import '../services/storage_service.dart';
 import '../widgets/pin_dialog.dart';
 import 'player_screen.dart';
 import 'series_detail_screen.dart';
@@ -16,7 +16,7 @@ import 'streams_screen.dart';
 import 'tv_guide_screen.dart';
 import 'user_profile_screen.dart';
 import 'live_tv_screen.dart';
-import '../widgets/iptvx_components.dart';
+import 'continue_watching_screen.dart';
 
 class DashboardScreen extends StatefulWidget {
   const DashboardScreen({super.key});
@@ -26,6 +26,8 @@ class DashboardScreen extends StatefulWidget {
 }
 
 class _DashboardScreenState extends State<DashboardScreen> {
+  List<StreamItem> _continueWatchingItems = [];
+
   @override
   void initState() {
     super.initState();
@@ -33,7 +35,17 @@ class _DashboardScreenState extends State<DashboardScreen> {
       final auth = Provider.of<AuthProvider>(context, listen: false);
       final iptv = Provider.of<IptvProvider>(context, listen: false);
       iptv.loadData(auth.activeCode);
+      _loadContinueWatching(iptv.currentTab);
     });
+  }
+
+  Future<void> _loadContinueWatching(String tab) async {
+    final items = await StorageService.getContinueWatching(tab);
+    if (mounted) {
+      setState(() {
+        _continueWatchingItems = items;
+      });
+    }
   }
 
   void _onCategoryTapped(DashboardCategory cat) {
@@ -114,157 +126,230 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }
   }
 
+  void _confirmRemoveContinueWatching(StreamItem item) {
+    showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: const Color(0xFF141414),
+        title: const Text('Remove from Continue Watching?', style: TextStyle(color: Colors.white, fontSize: 16)),
+        content: Text('Are you sure you want to remove "${item.name}" from Continue Watching?', style: const TextStyle(color: Colors.grey, fontSize: 13)),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel', style: TextStyle(color: Colors.grey)),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFE50914)),
+            onPressed: () async {
+              Navigator.pop(context);
+              await StorageService.removeProgress(item.streamId);
+              final iptv = Provider.of<IptvProvider>(context, listen: false);
+              _loadContinueWatching(iptv.currentTab);
+            },
+            child: const Text('Remove', style: TextStyle(color: Colors.white)),
+          ),
+        ],
+      ),
+    );
+  }
+
   void _showGlobalSearchDialog() {
     final iptv = Provider.of<IptvProvider>(context, listen: false);
-    showDialog(
+    String query = '';
+
+    List<String> getKeys() {
+      return [
+        'A','B','C','D','E','F','G','H','I','J',
+        'K','L','M','N','O','P','Q','R','S','T',
+        'U','V','W','X','Y','Z','0','1','2','3',
+        '4','5','6','7','8','9','⌫','CLR'
+      ];
+    }
+
+    showDialog<void>(
       context: context,
       builder: (context) {
-        String query = '';
         return StatefulBuilder(
           builder: (context, setDialogState) {
-            List<StreamItem> allItems = [];
+            List<StreamItem> searchResults = [];
             for (var cat in iptv.dashboardCategories) {
-              allItems.addAll(cat.items.where((item) {
-                if (iptv.currentTab == 'live') return item.streamType == 'live' || item.streamType.isEmpty;
-                if (iptv.currentTab == 'movies') return item.streamType == 'movies' || item.streamType == 'vod';
-                if (iptv.currentTab == 'series') return item.streamType == 'series';
-                return true;
-              }));
+              searchResults.addAll(cat.items);
             }
-            final searchResults = allItems.where((item) {
+            final filtered = searchResults.where((s) {
               if (query.isEmpty) return false;
-              final q = query.toLowerCase();
-              return item.name.toLowerCase().contains(q);
+              return s.name.toLowerCase().contains(query.toLowerCase());
             }).toList();
+
+            final keys = getKeys();
 
             return Dialog(
               backgroundColor: const Color(0xFF0F172A),
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-              child: Container(
-                width: MediaQuery.of(context).size.width * 0.85,
-                height: MediaQuery.of(context).size.height * 0.85,
-                padding: const EdgeInsets.all(24),
-                child: Column(
-                  children: [
-                    Row(
-                      children: [
-                        const Icon(Icons.search, color: Color(0xFF3B82F6), size: 28),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Focus(
-                            onKeyEvent: (node, event) {
-                              if (event is KeyDownEvent) {
-                                if (event.logicalKey == LogicalKeyboardKey.escape ||
-                                    event.logicalKey == LogicalKeyboardKey.goBack ||
-                                    event.logicalKey == LogicalKeyboardKey.arrowDown ||
-                                    event.logicalKey == LogicalKeyboardKey.arrowUp) {
-                                  node.unfocus();
-                                  return KeyEventResult.handled;
-                                }
-                              }
-                              return KeyEventResult.ignored;
-                            },
-                            child: TextField(
-                              autofocus: true,
-                              style: const TextStyle(color: Colors.white, fontSize: 18),
-                              decoration: const InputDecoration(
-                                hintText: 'Search channels, movies, series...',
-                                hintStyle: TextStyle(color: Colors.grey),
-                                border: InputBorder.none,
+              child: FocusTraversalGroup(
+                child: Container(
+                  width: MediaQuery.of(context).size.width * 0.85,
+                  height: MediaQuery.of(context).size.height * 0.85,
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    children: [
+                      Row(
+                        children: [
+                          const Icon(Icons.search, color: Color(0xFF3B82F6), size: 28),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Container(
+                              height: 50,
+                              alignment: Alignment.centerLeft,
+                              padding: const EdgeInsets.symmetric(horizontal: 16),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF1F1F1F),
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(color: const Color(0xFF3B82F6), width: 2),
                               ),
-                              onChanged: (val) {
-                                setDialogState(() => query = val);
+                              child: Text(
+                                query.isEmpty ? 'Search across all content...' : query,
+                                style: TextStyle(
+                                  color: query.isEmpty ? Colors.grey : Colors.white,
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          FocusableActionDetector(
+                            actions: <Type, Action<Intent>>{
+                              ActivateIntent: CallbackAction<ActivateIntent>(
+                                onInvoke: (Intent intent) {
+                                  Navigator.pop(context);
+                                  return null;
+                                },
+                              ),
+                            },
+                            child: Builder(
+                              builder: (context) {
+                                final isFocused = Focus.of(context).hasFocus;
+                                return InkWell(
+                                  onTap: () => Navigator.pop(context),
+                                  borderRadius: BorderRadius.circular(16),
+                                  child: Container(
+                                    padding: const EdgeInsets.all(6),
+                                    decoration: BoxDecoration(
+                                      color: isFocused ? const Color(0xFF3B82F6) : Colors.transparent,
+                                      borderRadius: BorderRadius.circular(16),
+                                      border: Border.all(color: isFocused ? Colors.white : Colors.transparent, width: 1.5),
+                                    ),
+                                    child: const Icon(Icons.close, color: Colors.white, size: 22),
+                                  ),
+                                );
                               },
                             ),
                           ),
+                        ],
+                      ),
+                      const SizedBox(height: 16),
+                      SizedBox(
+                        height: 160,
+                        child: GridView.builder(
+                          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                            crossAxisCount: 10,
+                            mainAxisSpacing: 6,
+                            crossAxisSpacing: 6,
+                            childAspectRatio: 1.2,
+                          ),
+                          itemCount: keys.length,
+                          itemBuilder: (context, index) {
+                            final char = keys[index];
+                            return _buildSearchKey(char, () {
+                              setDialogState(() {
+                                if (char == '⌫') {
+                                  if (query.isNotEmpty) query = query.substring(0, query.length - 1);
+                                } else if (char == 'CLR') {
+                                  query = '';
+                                } else {
+                                  query += char;
+                                }
+                              });
+                            });
+                          },
                         ),
-                        IconButton(
-                          icon: const Icon(Icons.close, color: Colors.white, size: 28),
-                          onPressed: () => Navigator.pop(context),
-                        ),
-                      ],
-                    ),
-                    const Divider(color: Colors.white24, height: 24),
-
-                    // Results List
-                    Expanded(
-                      child: query.isEmpty
-                          ? const Center(
-                              child: Text('Use the TV remote to select letters and search...', style: TextStyle(color: Colors.grey, fontSize: 15)),
-                            )
-                          : searchResults.isEmpty
-                              ? const Center(
-                                  child: Text('No results found.', style: TextStyle(color: Colors.grey, fontSize: 15)),
-                                )
-                              : ListView.builder(
-                                  itemCount: searchResults.length,
-                                  itemBuilder: (context, index) {
-                                    final item = searchResults[index];
-                                    return FocusableActionDetector(
-                                      actions: <Type, Action<Intent>>{
-                                        ActivateIntent: CallbackAction<ActivateIntent>(
-                                          onInvoke: (Intent intent) {
-                                            Navigator.pop(context);
-                                            _onStreamSelected(item);
-                                            return null;
-                                          },
-                                        ),
-                                      },
-                                      child: Builder(
-                                        builder: (context) {
-                                          final isFocused = Focus.of(context).hasFocus;
-                                          return InkWell(
-                                            onTap: () {
-                                              Navigator.pop(context);
-                                              _onStreamSelected(item);
-                                            },
-                                            borderRadius: BorderRadius.circular(8),
-                                            child: Container(
-                                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                                              margin: const EdgeInsets.symmetric(vertical: 2),
-                                              decoration: BoxDecoration(
-                                                color: isFocused ? const Color(0xFF3B82F6) : Colors.transparent,
-                                                borderRadius: BorderRadius.circular(8),
-                                                border: Border.all(color: isFocused ? Colors.white : Colors.transparent, width: 1.5),
-                                              ),
-                                              child: Row(
-                                                children: [
-                                                  ClipRRect(
-                                                    borderRadius: BorderRadius.circular(6),
-                                                    child: SizedBox(
-                                                      width: 45,
-                                                      height: 45,
-                                                      child: item.streamIcon != null && item.streamIcon!.isNotEmpty
-                                                          ? CachedNetworkImage(
-                                                              imageUrl: item.streamIcon!,
-                                                              fit: BoxFit.cover,
-                                                              errorWidget: (context, url, error) => const Icon(Icons.tv, color: Colors.white54),
-                                                            )
-                                                          : const Icon(Icons.tv, color: Colors.white54),
-                                                    ),
-                                                  ),
-                                                  const SizedBox(width: 12),
-                                                  Expanded(
-                                                    child: Column(
-                                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                                      children: [
-                                                        Text(item.name, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-                                                        Text('Type: ${item.streamType.toUpperCase()}', style: const TextStyle(color: Colors.white70, fontSize: 12)),
-                                                      ],
-                                                    ),
-                                                  ),
-                                                  const Icon(Icons.arrow_forward_ios, color: Colors.white60, size: 14),
-                                                ],
-                                              ),
-                                            ),
-                                          );
+                      ),
+                      const Divider(color: Colors.white24, height: 24),
+                      Expanded(
+                        child: filtered.isEmpty
+                            ? const Center(
+                                child: Text('Type to search content.', style: TextStyle(color: Colors.grey, fontSize: 15)),
+                              )
+                            : ListView.builder(
+                                itemCount: filtered.length,
+                                itemBuilder: (context, index) {
+                                  final item = filtered[index];
+                                  return FocusableActionDetector(
+                                    actions: <Type, Action<Intent>>{
+                                      ActivateIntent: CallbackAction<ActivateIntent>(
+                                        onInvoke: (Intent intent) {
+                                          Navigator.pop(context);
+                                          _onStreamSelected(item);
+                                          return null;
                                         },
                                       ),
-                                    );
-                                  },
-                                ),
-                    ),
-                  ],
+                                    },
+                                    child: Builder(
+                                      builder: (context) {
+                                        final isFocused = Focus.of(context).hasFocus;
+                                        return InkWell(
+                                          onTap: () {
+                                            Navigator.pop(context);
+                                            _onStreamSelected(item);
+                                          },
+                                          borderRadius: BorderRadius.circular(8),
+                                          child: Container(
+                                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                            margin: const EdgeInsets.symmetric(vertical: 2),
+                                            decoration: BoxDecoration(
+                                              color: isFocused ? const Color(0xFF3B82F6) : Colors.transparent,
+                                              borderRadius: BorderRadius.circular(8),
+                                              border: Border.all(color: isFocused ? Colors.white : Colors.transparent, width: 1.5),
+                                            ),
+                                            child: Row(
+                                              children: [
+                                                ClipRRect(
+                                                  borderRadius: BorderRadius.circular(6),
+                                                  child: SizedBox(
+                                                    width: 45,
+                                                    height: 45,
+                                                    child: item.streamIcon != null && item.streamIcon!.isNotEmpty
+                                                        ? CachedNetworkImage(
+                                                            imageUrl: item.streamIcon!,
+                                                            fit: BoxFit.cover,
+                                                            errorWidget: (context, url, error) => const Icon(Icons.tv, color: Colors.white54),
+                                                          )
+                                                        : const Icon(Icons.tv, color: Colors.white54),
+                                                  ),
+                                                ),
+                                                const SizedBox(width: 12),
+                                                Expanded(
+                                                  child: Column(
+                                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                                    children: [
+                                                      Text(item.name, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                                                      Text('Type: ${item.streamType.toUpperCase()}', style: const TextStyle(color: Colors.white60, fontSize: 12)),
+                                                    ],
+                                                  ),
+                                                ),
+                                                const Icon(Icons.arrow_forward_ios, color: Colors.white60, size: 14),
+                                              ],
+                                            ),
+                                          ),
+                                        );
+                                      },
+                                    ),
+                                  );
+                                },
+                              ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             );
@@ -281,13 +366,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final screenWidth = MediaQuery.of(context).size.width;
     final isTabletOrDesktop = screenWidth > 600;
 
-    return WillPopScope(
-      onWillPop: () async {
-        if (iptv.currentTab != 'movies') {
+    return PopScope(
+      canPop: iptv.currentTab == 'movies',
+      onPopInvokedWithResult: (didPop, result) {
+        if (!didPop && iptv.currentTab != 'movies') {
           iptv.setTab('movies', auth.activeCode);
-          return false;
+          _loadContinueWatching('movies');
         }
-        return true;
       },
       child: Scaffold(
         backgroundColor: const Color(0xFF0B0B0B),
@@ -321,7 +406,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 ),
                 const SizedBox(width: 8),
 
-                // Top Navigation Bar (Settings, TV Guide, TV Live, Shows, Movies)
+                // Top Navigation Bar (TV Live, Shows, Movies, TV Guide, Favorites)
                 Expanded(
                   child: SingleChildScrollView(
                     scrollDirection: Axis.horizontal,
@@ -333,6 +418,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         _buildNavTabButton('live', 'TV Live', iptv, auth.activeCode),
                         _buildGuideButton(context),
                         _buildNavTabButton('favorites', 'Favorites', iptv, auth.activeCode),
+                        _buildNavTabButton('continue_watching', 'Continue Watching', iptv, auth.activeCode),
                       ],
                     ),
                   ),
@@ -372,7 +458,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
       ),
       body: iptv.currentTab == 'live'
           ? const LiveTvScreen()
-          : iptv.isLoading
+          : iptv.currentTab == 'continue_watching'
+              ? const ContinueWatchingScreen()
+              : iptv.isLoading
               ? const Center(child: CircularProgressIndicator(color: Color(0xFFE50914)))
               : iptv.error != null
                   ? Center(
@@ -383,72 +471,63 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           const SizedBox(height: 16),
                           ElevatedButton(
                             style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFE50914)),
-                            onPressed: () => iptv.loadData(auth.activeCode),
+                            onPressed: () {
+                              iptv.loadData(auth.activeCode);
+                              _loadContinueWatching(iptv.currentTab);
+                            },
                             child: const Text('Retry', style: TextStyle(color: Colors.white)),
                           )
                         ],
                       ),
                     )
-                  : iptv.dashboardCategories.isEmpty
+                  : (iptv.dashboardCategories.isEmpty && _continueWatchingItems.isEmpty)
                       ? const Center(
                           child: Text('No content available in this section.', style: TextStyle(color: Colors.grey)),
                         )
-                      : Builder(
-                          builder: (context) {
-                            final isMediaTab = iptv.currentTab == 'movies' || iptv.currentTab == 'series';
-                            List<StreamItem> allItems = [];
-                            if (isMediaTab) {
-                              for (var cat in iptv.dashboardCategories) {
-                                allItems.addAll(cat.items);
-                              }
-                            }
-                            final extraCount = isMediaTab ? 3 : 0;
-                            return ListView.builder(
-                              padding: const EdgeInsets.symmetric(vertical: 16),
-                              itemCount: iptv.dashboardCategories.length + extraCount,
+                      : ListView(
+                          padding: const EdgeInsets.symmetric(vertical: 16),
+                          children: [
+                            if (_continueWatchingItems.isNotEmpty && (iptv.currentTab == 'movies' || iptv.currentTab == 'series' || iptv.currentTab == 'shows')) ...[
+                              Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                                child: Row(
+                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                  children: [
+                                const Text(
+                                  'Continue Watching',
+                                  style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
+                                ),
+                              ],
+                            ),
+                          ),
+                          SizedBox(
+                            height: isTabletOrDesktop ? 210 : 180,
+                            child: ListView.builder(
+                              scrollDirection: Axis.horizontal,
+                              physics: const BouncingScrollPhysics(),
+                              padding: const EdgeInsets.symmetric(horizontal: 12),
+                              itemCount: _continueWatchingItems.length,
                               itemBuilder: (context, index) {
-                                if (isMediaTab) {
-                                  if (index == 0) {
-                                    return IptvxHeroBillboard(
-                                      items: allItems,
-                                      onPlay: (item) => _onStreamSelected(item),
-                                      onInfo: (item) => _onStreamSelected(item),
-                                      onFavorite: (item) {
-                                        ScaffoldMessenger.of(context).showSnackBar(
-                                          const SnackBar(content: Text('Added to favorites')),
-                                        );
-                                      },
-                                    );
-                                  } else if (index == 1) {
-                                    return IptvxContinueWatchingRow(
-                                      items: allItems,
-                                      onPlay: (item) => _onStreamSelected(item),
-                                      sectionType: iptv.currentTab,
-                                    );
-                                  } else if (index == 2) {
-                                    return IptvxTop20Row(
-                                      items: allItems,
-                                      onTap: (item) => _onStreamSelected(item),
-                                    );
-                                  } else {
-                                    final cat = iptv.dashboardCategories[index - 3];
-                                    return _buildCategoryRow(cat, isTabletOrDesktop);
-                                  }
-                                } else {
-                                  final cat = iptv.dashboardCategories[index];
-                                  return _buildCategoryRow(cat, isTabletOrDesktop);
-                                }
+                                final item = _continueWatchingItems[index];
+                                return _buildContinueWatchingCard(item, isTabletOrDesktop);
                               },
-                            );
-                          },
-                        ),
+                            ),
+                          ),
+                          const SizedBox(height: 16),
+                        ],
+                        ...iptv.dashboardCategories.map((cat) => _buildCategoryRow(cat, isTabletOrDesktop)),
+                      ],
+                    ),
       ),
     );
   }
 
   Widget _buildNavTabButton(String tabKey, String label, IptvProvider iptv, String activeCode) {
     final isSelected = iptv.currentTab == tabKey;
-    final onTap = () => iptv.setTab(tabKey, activeCode);
+    final onTap = () {
+      iptv.setTab(tabKey, activeCode);
+      _loadContinueWatching(tabKey);
+    };
     return FocusableActionDetector(
       actions: <Type, Action<Intent>>{
         ActivateIntent: CallbackAction<ActivateIntent>(
@@ -616,45 +695,46 @@ class _DashboardScreenState extends State<DashboardScreen> {
           child: Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
-                cat.categoryName,
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 18,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-              FocusableActionDetector(
-                actions: <Type, Action<Intent>>{
-                  ActivateIntent: CallbackAction<ActivateIntent>(
-                    onInvoke: (Intent intent) {
-                      _onCategoryTapped(cat);
-                      return null;
-                    },
-                  ),
-                },
-                child: Builder(
-                  builder: (context) {
-                    final isFocused = Focus.of(context).hasFocus;
-                    return InkWell(
-                      onTap: () => _onCategoryTapped(cat),
-                      borderRadius: BorderRadius.circular(6),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                        decoration: BoxDecoration(
-                          color: isFocused ? const Color(0xFF3B82F6) : Colors.transparent,
-                          borderRadius: BorderRadius.circular(6),
-                          border: Border.all(color: isFocused ? Colors.white : Colors.transparent, width: 1),
-                        ),
-                        child: const Row(
-                          children: [
-                            Text('See All', style: TextStyle(color: Color(0xFFE50914), fontSize: 13, fontWeight: FontWeight.bold)),
-                            Icon(Icons.chevron_right, color: Color(0xFFE50914), size: 18),
-                          ],
+              Expanded(
+                child: Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        cat.categoryName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 18,
+                          fontWeight: FontWeight.bold,
                         ),
                       ),
-                    );
-                  },
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      '(${cat.items.length})',
+                      style: const TextStyle(color: Colors.grey, fontSize: 14, fontWeight: FontWeight.w500),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              InkWell(
+                onTap: () => _onCategoryTapped(cat),
+                borderRadius: BorderRadius.circular(6),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF1F1F1F),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text('See All', style: TextStyle(color: Color(0xFFE50914), fontSize: 13, fontWeight: FontWeight.bold)),
+                      Icon(Icons.chevron_right, color: Color(0xFFE50914), size: 18),
+                    ],
+                  ),
                 ),
               ),
             ],
@@ -681,33 +761,97 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
+  Widget _buildContinueWatchingCard(StreamItem item, bool isTabletOrDesktop) {
+    return Focus(
+      child: Builder(
+        builder: (context) {
+          final isFocused = Focus.of(context).hasFocus;
+          return InkWell(
+            onTap: () => _onStreamSelected(item),
+            onLongPress: () => _confirmRemoveContinueWatching(item),
+            borderRadius: BorderRadius.circular(8),
+            child: Container(
+              width: isTabletOrDesktop ? 130 : 110,
+              margin: const EdgeInsets.symmetric(horizontal: 4),
+              child: Stack(
+                children: [
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      Expanded(
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(8),
+                          child: ColoredBox(
+                            color: const Color(0xFF1F1F1F),
+                            child: item.streamIcon != null && item.streamIcon!.isNotEmpty
+                                ? CachedNetworkImage(
+                                    imageUrl: item.streamIcon!,
+                                    fit: BoxFit.cover,
+                                    width: double.infinity,
+                                    memCacheWidth: 250,
+                                    memCacheHeight: 350,
+                                    errorWidget: (_, __, ___) => _buildPlaceholder(item.name),
+                                    placeholder: (_, __) => _buildPlaceholder(item.name),
+                                  )
+                                : _buildPlaceholder(item.name),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        item.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: isFocused ? Colors.white : Colors.white70,
+                          fontSize: 12,
+                          fontWeight: isFocused ? FontWeight.bold : FontWeight.normal,
+                        ),
+                      ),
+                    ],
+                  ),
+                  Positioned(
+                    top: 4,
+                    right: 4,
+                    child: GestureDetector(
+                      onTap: () => _confirmRemoveContinueWatching(item),
+                      child: Container(
+                        padding: const EdgeInsets.all(4),
+                        decoration: const BoxDecoration(
+                          color: Colors.black54,
+                          shape: BoxShape.circle,
+                        ),
+                        child: const Icon(Icons.close, color: Colors.white, size: 14),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   Widget _buildPosterCard(StreamItem item, bool isTabletOrDesktop) {
     return Focus(
       child: Builder(
         builder: (context) {
           final isFocused = Focus.of(context).hasFocus;
-          if (isFocused) {
-            Scrollable.ensureVisible(context, alignment: 0.5, duration: const Duration(milliseconds: 50));
-          }
           return InkWell(
             onTap: () => _onStreamSelected(item),
             borderRadius: BorderRadius.circular(8),
             child: Container(
-              width: isTabletOrDesktop ? 140 : 115,
+              width: isTabletOrDesktop ? 130 : 110,
               margin: const EdgeInsets.symmetric(horizontal: 4),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(
-                  color: isFocused ? const Color(0xFF3B82F6) : Colors.transparent,
-                  width: isFocused ? 3 : 0,
-                ),
-              ),
               child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+                crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
                   Expanded(
                     child: ClipRRect(
-                      borderRadius: BorderRadius.circular(6),
+                      borderRadius: BorderRadius.circular(8),
                       child: ColoredBox(
                         color: const Color(0xFF1F1F1F),
                         child: item.streamIcon != null && item.streamIcon!.isNotEmpty
@@ -715,22 +859,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                 imageUrl: item.streamIcon!,
                                 fit: BoxFit.cover,
                                 width: double.infinity,
-                                memCacheWidth: 200,
-                                memCacheHeight: 300,
-                                errorWidget: (context, url, error) => _buildPlaceholder(item.name),
-                                placeholder: (context, url) => const ColoredBox(
-                                  color: Colors.white10,
-                                  child: Center(
-                                    child: SizedBox(
-                                      width: 20,
-                                      height: 20,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
-                                        color: Colors.white24,
-                                      ),
-                                    ),
-                                  ),
-                                ),
+                                memCacheWidth: 250,
+                                memCacheHeight: 350,
+                                errorWidget: (_, __, ___) => _buildPlaceholder(item.name),
+                                placeholder: (_, __) => _buildPlaceholder(item.name),
                               )
                             : _buildPlaceholder(item.name),
                       ),
@@ -741,6 +873,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     item.name,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
                     style: TextStyle(
                       color: isFocused ? Colors.white : Colors.white70,
                       fontSize: 12,
@@ -757,19 +890,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Widget _buildPlaceholder(String title) {
-    return ColoredBox(
-      color: const Color(0xFF2B2B2B),
-      child: Padding(
-        padding: const EdgeInsets.all(8),
-        child: Center(
-          child: Text(
-            title,
-            textAlign: TextAlign.center,
-            maxLines: 3,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(color: Colors.white70, fontSize: 11),
-          ),
-        ),
+    return const ColoredBox(
+      color: Color(0xFF1F1F1F),
+      child: Center(
+        child: Icon(Icons.movie_outlined, color: Colors.white24, size: 36),
       ),
     );
   }

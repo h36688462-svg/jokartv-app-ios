@@ -16,29 +16,44 @@ class TmdbService {
     return text.toLowerCase().trim();
   }
 
-  /// Clean title using regex and normalization
-  static Map<String, String> cleanTitle(String rawName) {
+  /// Advanced title cleaning and candidate extraction for TMDb matching
+  static List<Map<String, String>> generateTitleCandidates(String rawName) {
     final yearMatch = RegExp(r'\b(19\d{2}|20\d{2})\b').firstMatch(rawName);
     final year = yearMatch != null ? yearMatch.group(0)! : '';
 
-    String clean = rawName
-        .replaceAll(RegExp(r'^(AR|EN|TR|FR|ES)\s*[:|\-]\s*', caseSensitive: false), '')
-        .replaceAll(RegExp(r'\b(4K|UHD|1080p|720p|FHD|HD|WEB-DL|BluRay|HEVC|H264|H265|HDR)\b', caseSensitive: false), '')
+    String cleaned = rawName
+        .replaceAll(RegExp(r'^(AR|EN|TR|FR|ES|RU)\s*[:|\-]\s*', caseSensitive: false), '')
+        .replaceAll(RegExp(r'\b(4K|UHD|1080p|720p|FHD|HD|WEB-DL|BluRay|CAM|HDRip|HEVC|H264|H265|HDR|REMUX|DV)\b', caseSensitive: false), '')
+        .replaceAll(RegExp(r'\b(مترجم|مدبلج|حصري|كامل|جودة عالية|قصة عشق|برستيج)\b', caseSensitive: false), '')
+        .replaceAll(RegExp(r'\b(S\d{1,2}E\d{1,2}|Season\s*\d+|Episode\s*\d+|الموسم\s*\d+|الحلقة\s*\d+)\b', caseSensitive: false), '')
         .replaceAll(RegExp(r'\[.*?\]|\(.*?\)|\{.*?\}', caseSensitive: false), '')
-        .replaceAll(RegExp(r'[-–—|/]+'), ' ')
         .trim();
 
     if (year.isNotEmpty) {
-      clean = clean.replaceAll(year, '').trim();
+      cleaned = cleaned.replaceAll(year, '').trim();
     }
 
-    clean = normalizeArabic(clean);
+    final parts = cleaned.split(RegExp(r'[-–—|/]+'));
+    List<Map<String, String>> candidates = [];
 
-    return {'cleanTitle': clean, 'year': year};
+    for (var part in parts) {
+      final cand = normalizeArabic(part);
+      if (cand.isNotEmpty && cand.length > 1) {
+        candidates.add({'cleanTitle': cand, 'year': year});
+      }
+    }
+
+    final fullCand = normalizeArabic(cleaned);
+    if (fullCand.isNotEmpty && !candidates.any((c) => c['cleanTitle'] == fullCand)) {
+      candidates.insert(0, {'cleanTitle': fullCand, 'year': year});
+    }
+
+    return candidates;
   }
 
-  /// Search Movie or TV on TMDB with multi-language fallback strategy & local caching
+  /// Search Movie or TV on TMDB with multi-candidate search fallback & local caching
   static Future<Map<String, dynamic>?> fetchMetadata(String rawTitle, String type) async {
+    if (rawTitle.isEmpty) return null;
     if (_memoryCache.containsKey(rawTitle)) {
       return _memoryCache[rawTitle];
     }
@@ -54,18 +69,33 @@ class TmdbService {
     } catch (_) {}
 
     try {
-      final cleaned = cleanTitle(rawTitle);
-      final query = cleaned['cleanTitle'] ?? '';
-      final year = cleaned['year'] ?? '';
+      final candidates = generateTitleCandidates(rawTitle);
+      if (candidates.isEmpty) return null;
 
-      if (query.isEmpty) return null;
+      final endpoint = (type == 'series' || type == 'tv' || type == 'shows') ? 'tv' : 'movie';
+      Map<String, dynamic>? result;
 
-      final endpoint = (type == 'series' || type == 'tv') ? 'tv' : 'movie';
+      for (var cand in candidates) {
+        final query = cand['cleanTitle'] ?? '';
+        final year = cand['year'] ?? '';
 
-      Map<String, dynamic>? result = await _executeSearch(endpoint, query, year);
+        if (query.isEmpty) continue;
 
-      if (result == null && year.isNotEmpty) {
+        result = await _executeSearch(endpoint, query, year.isNotEmpty ? year : null);
+        if (result != null && result['poster_path'] != null) break;
+
         result = await _executeSearch(endpoint, query, null);
+        if (result != null && result['poster_path'] != null) break;
+      }
+
+      if (result == null || result['poster_path'] == null) {
+        for (var cand in candidates) {
+          final query = cand['cleanTitle'] ?? '';
+          if (query.isNotEmpty) {
+            result = await _executeMultiSearch(query);
+            if (result != null && result['poster_path'] != null) break;
+          }
+        }
       }
 
       if (result != null) {
@@ -83,7 +113,6 @@ class TmdbService {
 
   static Future<Map<String, dynamic>?> _executeSearch(String endpoint, String query, String? year) async {
     try {
-      // Step 1: Search without language restriction first to find ID reliably for English/Arabic titles
       var url = 'https://api.themoviedb.org/3/search/$endpoint?api_key=$apiKey&query=${Uri.encodeComponent(query)}';
       if (year != null && year.isNotEmpty) {
         url += '&year=$year';
@@ -95,8 +124,27 @@ class TmdbService {
         final results = data['results'] as List?;
         if (results != null && results.isNotEmpty) {
           final id = results.first['id'];
-          // Step 2: Fetch rich Arabic details using the found ID
           return await fetchDetails(endpoint, id);
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  static Future<Map<String, dynamic>?> _executeMultiSearch(String query) async {
+    try {
+      final url = 'https://api.themoviedb.org/3/search/multi?api_key=$apiKey&query=${Uri.encodeComponent(query)}';
+      final response = await http.get(Uri.parse(url)).timeout(const Duration(seconds: 4));
+      if (response.statusCode == 200) {
+        final data = json.decode(response.body);
+        final results = data['results'] as List?;
+        if (results != null && results.isNotEmpty) {
+          final first = results.first;
+          final mediaType = first['media_type'];
+          final id = first['id'];
+          if (mediaType == 'movie' || mediaType == 'tv') {
+            return await fetchDetails(mediaType, id);
+          }
         }
       }
     } catch (_) {}

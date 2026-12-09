@@ -44,7 +44,7 @@ class IptvProvider extends ChangeNotifier {
         await _loadCategoryData(code, _currentTab);
       }
     } catch (e) {
-      _error = 'Failed to load content: $e';
+      _error = 'Failed to load content: ${e.toString().replaceAll('Exception: ', '')}';
     }
 
     _isLoading = false;
@@ -58,6 +58,7 @@ class IptvProvider extends ChangeNotifier {
         categoryAction = 'get_vod_categories';
         break;
       case 'series':
+      case 'shows':
         categoryAction = 'get_series_categories';
         break;
       case 'live':
@@ -67,61 +68,84 @@ class IptvProvider extends ChangeNotifier {
         categoryAction = 'get_vod_categories';
     }
 
-    final categories = await IptvApiClient.getCategories(code, categoryAction);
-    final allStreams = await IptvApiClient.getStreams(code, tab, '');
+    List<CategoryItem> categories = [];
+    List<StreamItem> allStreams = [];
+
+    try {
+      categories = await IptvApiClient.getCategories(code, categoryAction);
+    } catch (_) {}
+
+    try {
+      allStreams = await IptvApiClient.getStreams(code, tab, '');
+    } catch (_) {}
+
+    // Strict type filtering per tab
+    final filteredStreams = allStreams.where((s) {
+      if (tab == 'live') return s.streamType == 'live' || s.streamType == '';
+      if (tab == 'movies') return s.streamType == 'movies' || s.streamType == 'vod';
+      if (tab == 'series' || tab == 'shows') return s.streamType == 'series';
+      return true;
+    }).toList();
 
     Map<String, List<StreamItem>> grouped = {};
-    for (var stream in allStreams) {
-      String catId = stream.categoryId ?? 'uncategorized';
+    for (var stream in filteredStreams) {
+      String catId = (stream.categoryId ?? '').toString().trim();
+      if (catId.isEmpty) catId = 'General';
       grouped.putIfAbsent(catId, () => []).add(stream);
+    }
+
+    // If categories API returned empty, auto-extract categories from stream categoryIds
+    if (categories.isEmpty && filteredStreams.isNotEmpty) {
+      Set<String> uniqueCats = filteredStreams.map((s) => s.categoryId ?? 'General').toSet();
+      categories = uniqueCats.map((c) => CategoryItem(categoryId: c, categoryName: c.isEmpty ? 'General' : c)).toList();
     }
 
     List<DashboardCategory> list = [];
     Set<String> processedCategoryIds = {};
 
+    // Build category rows strictly matching real source categories in exact order
     for (var cat in categories) {
-      final items = grouped[cat.categoryId];
-      if (items != null && items.isNotEmpty) {
+      List<StreamItem> matchedItems = [];
+      grouped.forEach((key, streams) {
+        if (key.trim().toLowerCase() == cat.categoryId.toString().trim().toLowerCase() ||
+            key.trim().toLowerCase() == cat.categoryName.trim().toLowerCase()) {
+          matchedItems.addAll(streams);
+        }
+      });
+
+      if (matchedItems.isNotEmpty) {
         list.add(DashboardCategory(
           categoryId: cat.categoryId,
           categoryName: cat.categoryName,
-          items: items,
+          items: matchedItems,
         ));
-        processedCategoryIds.add(cat.categoryId);
+        processedCategoryIds.add(cat.categoryId.toString().toLowerCase());
+        processedCategoryIds.add(cat.categoryName.trim().toLowerCase());
       }
     }
 
-    // Collect any remaining/unmatched streams into an "Other" category
+    // Collect any remaining streams into Other if any remain unmapped
     List<StreamItem> remainingItems = [];
-    grouped.forEach((catId, items) {
-      if (!processedCategoryIds.contains(catId)) {
+    grouped.forEach((catKey, items) {
+      if (catKey.isNotEmpty && !processedCategoryIds.contains(catKey.toLowerCase())) {
         remainingItems.addAll(items);
       }
     });
 
-    if (remainingItems.isNotEmpty) {
+    if (remainingItems.isNotEmpty && remainingItems.length < filteredStreams.length) {
       list.add(DashboardCategory(
         categoryId: 'other',
-        categoryName: tab == 'live' ? 'Other Channels' : 'Other',
+        categoryName: 'Other',
         items: remainingItems,
       ));
     }
 
-    // For live tab, add an "All Channels" category at the very beginning so all channels are fully accessible
-    if (tab == 'live' && allStreams.isNotEmpty) {
-      list.insert(0, DashboardCategory(
-        categoryId: 'all_live',
-        categoryName: 'All Channels',
-        items: allStreams,
-      ));
-    }
-
     // Fallback if list is empty
-    if (list.isEmpty && allStreams.isNotEmpty) {
+    if (list.isEmpty && filteredStreams.isNotEmpty) {
       list.add(DashboardCategory(
         categoryId: 'all',
         categoryName: 'All Items',
-        items: allStreams,
+        items: filteredStreams,
       ));
     }
 

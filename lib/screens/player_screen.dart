@@ -20,6 +20,7 @@ class PlayerScreen extends StatefulWidget {
   final String streamType;
   final String streamName;
   final String? containerExtension;
+  final String? streamIcon;
   final List<StreamItem>? playlistChannels;
   final int? currentChannelIndex;
 
@@ -29,6 +30,7 @@ class PlayerScreen extends StatefulWidget {
     required this.streamType,
     required this.streamName,
     this.containerExtension,
+    this.streamIcon,
     this.playlistChannels,
     this.currentChannelIndex,
   });
@@ -253,8 +255,19 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _duration = _controller!.value.duration;
     });
 
-    if (widget.streamType != 'live' && _position.inMilliseconds > 0) {
-      StorageService.saveProgress(_currentStreamId, _position.inMilliseconds);
+    if (widget.streamType != 'live' && _position.inSeconds >= 5) {
+      final totalMs = _duration.inMilliseconds;
+      final posMs = _position.inMilliseconds;
+      if (totalMs > 0 && posMs < totalMs * 0.9) {
+        StorageService.saveProgressWithDuration(_currentStreamId, posMs, totalMs);
+        StorageService.addToHistory(StreamItem(
+          streamId: _currentStreamId,
+          name: widget.streamName,
+          streamType: widget.streamType,
+          containerExtension: _currentExtension,
+          streamIcon: widget.streamIcon,
+        ));
+      }
     }
   }
 
@@ -297,6 +310,20 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   @override
   void dispose() {
+    if (widget.streamType != 'live' && _position.inSeconds >= 5) {
+      final totalMs = _duration.inMilliseconds;
+      final posMs = _position.inMilliseconds;
+      if (totalMs > 0 && posMs < totalMs * 0.9) {
+        StorageService.saveProgressWithDuration(_currentStreamId, posMs, totalMs);
+        StorageService.addToHistory(StreamItem(
+          streamId: _currentStreamId,
+          name: widget.streamName,
+          streamType: widget.streamType,
+          containerExtension: _currentExtension,
+          streamIcon: widget.streamIcon,
+        ));
+      }
+    }
     _disposeCurrentPlayer();
     _osdTimer?.cancel();
     _playerFocusScopeNode.dispose();
@@ -308,8 +335,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
     try {
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
       SystemChrome.setPreferredOrientations([
-        DeviceOrientation.portraitUp,
-        DeviceOrientation.portraitDown,
         DeviceOrientation.landscapeLeft,
         DeviceOrientation.landscapeRight,
       ]);
